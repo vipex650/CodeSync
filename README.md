@@ -1,6 +1,6 @@
 # CodeSync Starter (Beginner Edition)
 
-This is the first frontend milestone for a Collaborative Coding Platform.
+CodeSync is a React + Vite coding workspace with an Express and PostgreSQL authentication backend.
 
 ## What works now
 - Dark-themed coding workspace UI
@@ -9,15 +9,16 @@ This is the first frontend milestone for a Collaborative Coding Platform.
 - Add a new HTML/CSS/JS file
 - Save the current files and project name in this browser's localStorage
 - Download a simple text export of your project
+- JWT-backed registration, login, session restoration, and logout
+- Temporary Code Rooms with authenticated invitations, participant presence, and Yjs-synchronized editing
 
 ## What does not work yet
-- User registration/login
-- Cloud/database persistence
-- Real-time multi-user collaboration
-- Chat and online user presence
+- Permanent cloud storage for personal projects
+- Permanent Shared Project membership
+- Chat, voice/video, and screen sharing
 - Proper ZIP export
 
-Those will be added in later milestones. The current save is only in the browser where you use it.
+Personal projects remain local to the browser. Code Rooms use temporary server-side project snapshots and do not convert a personal project into a cloud project.
 
 ## How to run it
 
@@ -41,10 +42,13 @@ Those will be added in later milestones. The current save is only in the browser
 - If a dependency installation fails, check your internet connection and try `npm install` again.
 - Send the terminal error text or a screenshot for help.
 
+## Code Rooms
+
+Code Rooms require the Express backend and its PostgreSQL connection to be running. Start the backend from a second terminal with `cd backend`, `npm install`, and `node server.js`; keep the Vite frontend running from the project root. The backend applies the additive room tables from `backend/rooms-schema.sql` during startup.
+
+Rooms are authenticated, temporary sessions. Creating one sends a snapshot of the selected browser-local project to PostgreSQL for up to 24 hours. Yjs synchronizes shared edits while participants are connected. The host's edits are also saved back to that host's local project; guests do not receive permanent project membership. Ending or expiring the room removes its temporary file snapshot and Yjs documents, while leaving the host's browser-local project intact.
+
 ## Next development milestones
-1. Add Express server and MongoDB.
-2. Add secure authentication and project APIs.
-3. Add room access controls.
-4. Add Yjs-based shared documents and a WebSocket provider.
-5. Persist shared document updates safely.
-6. Test with two browsers and deploy.
+1. Add permanent project storage and explicit project sharing.
+2. Add room chat and richer remote cursor presence.
+3. Add voice/video and screen sharing in a later phase.

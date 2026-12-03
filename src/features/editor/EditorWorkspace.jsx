@@ -1,36 +1,54 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Editor from "@monaco-editor/react";
+import { bindYTextToMonaco } from "../rooms/bindYTextToMonaco.js";
 import {
-  Code2, Files, Search, Settings, ChevronDown, ChevronRight, FileCode2,
+  Code2, Files, Search, Settings, ChevronDown, ChevronRight, FileCode2, Link2,
   FileJson, FileText, Play, Plus, Users, MessageSquare, Terminal,
   PanelLeftClose, Sparkles, CircleHelp, Download, Save, Eye, LayoutGrid,
   FolderOpen
 } from "lucide-react";
 import IconButton from "../../components/IconButton.jsx";
 
-export default function EditorWorkspace({ setView, projectName, setProjectName, savedMessage, saveLocally, buildPreview, files, activeFile, setActiveFile, addFile, language, downloadProject, updateCurrentFile, showPreview, setShowPreview, preview, showConsole, setShowConsole, consoleMessage }) {
+export default function EditorWorkspace({ setView, projectName, setProjectName, savedMessage, saveLocally, buildPreview, files, activeFile, setActiveFile, addFile, language, downloadProject, updateCurrentFile, showPreview, setShowPreview, preview, showConsole, setShowConsole, consoleMessage, roomDocuments, roomInfo, onRoomExit, onEndRoom, onCopyInvite }) {
+  const editorRef = useRef(null);
+  const [editorReady, setEditorReady] = useState(false);
+  useEffect(() => {
+    if (!roomDocuments || !editorRef.current || !editorReady) return undefined;
+    const doc = roomDocuments.get(activeFile);
+    const model = editorRef.current.getModel();
+    if (!doc || !model) return undefined;
+    return bindYTextToMonaco(doc.getText("content"), editorRef.current, model);
+  }, [roomDocuments, activeFile, editorReady]);
   const fileIcon = (name) => {
     if (name.endsWith(".html")) return <FileCode2 size={15} className="html-icon" />;
     if (name.endsWith(".css")) return <FileText size={15} className="css-icon" />;
     return <FileJson size={15} className="js-icon" />;
   };
+  const roomPeople = roomInfo?.participants || [];
+  const roomOnline = roomPeople.filter((person) => person.online);
+  const roomPresenceLabel = roomOnline.length
+    ? `Room · ${roomOnline.map((person) => person.name).join(", ")} online`
+    : "Room · reconnecting";
+  const roomPresenceTitle = roomPeople.map((person) => `${person.name}${person.online ? " (online)" : " (offline)"}`).join(", ");
 
-  return (<div className="app-shell">
+  return (<div className={`app-shell ${roomInfo ? "room-workspace" : ""}`}>
       <header className="topbar">
         <button className="brand brand-home" onClick={() => setView("landing")} title="Back to landing page">
           <div className="brand-mark"><Code2 size={22} /></div>
           <span>Code<span className="brand-accent">Sync</span></span>
-          <span className="beta-pill">WORKSPACE</span>
+          <span className="beta-pill">{roomInfo ? roomInfo.name : "WORKSPACE"}</span>
         </button>
         <div className="topbar-center">
           <span className="project-dot" />
-          <input className="project-name" value={projectName} onChange={(e) => setProjectName(e.target.value)} aria-label="Project name" />
+          <input className="project-name" value={projectName} onChange={(e) => setProjectName(e.target.value)} aria-label="Project name" readOnly={Boolean(roomInfo)} />
           <ChevronDown size={15} />
         </div>
         <div className="topbar-actions">
-          <span className="save-status"><span className="status-dot" />{savedMessage}</span>
-          <button className="secondary-button" onClick={() => { saveLocally(); setView("dashboard"); }}><FolderOpen size={15} /> My Projects</button>
-          <button className="secondary-button" onClick={saveLocally}><Save size={15} /> Save</button>
+          <span className="save-status" title={roomPresenceTitle}><span className="status-dot" />{roomInfo ? roomPresenceLabel : savedMessage}</span>
+          <button className="secondary-button" onClick={() => { if (roomInfo) { onRoomExit?.(); return; } saveLocally(); setView("dashboard"); }}><FolderOpen size={15} /> My Projects</button>
+          {roomInfo?.isHost && <button className="secondary-button cs-invite-room-button" aria-label="Copy room invitation link" title="Copy room invitation link" onClick={onCopyInvite}><Link2 size={15} /> Copy invite</button>}
+          {roomInfo?.isHost && <button className="secondary-button cs-end-room-button" aria-label="End Code Room" title="End Code Room" onClick={onEndRoom}>End Room</button>}
+          {!roomInfo && <button className="secondary-button" onClick={saveLocally}><Save size={15} /> Save</button>}
           <button className="run-button" onClick={buildPreview}><Play size={15} fill="currentColor" /> Run</button>
         </div>
       </header>
@@ -57,7 +75,7 @@ export default function EditorWorkspace({ setView, projectName, setProjectName, 
               </button>
             ))}
           </div>
-          <button className="add-file-button" onClick={addFile}><Plus size={15} /> New file</button>
+          <button className="add-file-button" onClick={addFile} disabled={Boolean(roomInfo)} title={roomInfo ? "Adding files to a live room is not supported yet" : undefined}><Plus size={15} /> New file</button>
           <div className="sidebar-bottom">
             <div className="starter-note"><Sparkles size={16} /><div><strong>You're learning!</strong><p>Make a change, then press Run to see it.</p></div></div>
           </div>
@@ -83,6 +101,7 @@ export default function EditorWorkspace({ setView, projectName, setProjectName, 
               path={activeFile}
               value={files[activeFile]?.content || ""}
               onChange={updateCurrentFile}
+              onMount={(editor) => { editorRef.current = editor; setEditorReady(true); }}
               options={{
                 minimap: { enabled: false },
                 fontSize: 14,
@@ -144,7 +163,7 @@ export default function EditorWorkspace({ setView, projectName, setProjectName, 
 
       <footer className="statusbar">
         <div className="status-left"><span className="status-branch">⌘ main</span><span>CodeSync Starter</span></div>
-        <div className="status-right"><Users size={14} /><span>Solo mode</span><span className="status-divider">|</span><MessageSquare size={14} /><span>Collaboration comes next</span></div>
+        <div className="status-right"><Users size={14} /><span>{roomInfo ? `${roomInfo.participants?.length || 1} room participants` : "Solo mode"}</span><span className="status-divider">|</span><MessageSquare size={14} /><span>{roomInfo ? "Live room" : "Collaboration comes next"}</span></div>
       </footer>
     </div>
   );

@@ -4,13 +4,23 @@ import DiscoverPage from "./features/discover/DiscoverPage.jsx";
 import EditorWorkspace from "./features/editor/EditorWorkspace.jsx";
 import LandingPage from "./features/landing/LandingPage.jsx";
 import LoginPage from "./features/auth/LoginPage.jsx";
+import RoomInvitationPage from "./features/rooms/RoomInvitationPage.jsx";
+import CodeRoomWorkspace from "./features/rooms/CodeRoomWorkspace.jsx";
 import { starterFiles } from "./data/starterFiles.js";
 import { useAuth } from "./hooks/useAuth.js";
 import { useProjects } from "./hooks/useProjects.js";
+import { roomsApi } from "./lib/roomsApi.js";
+import { normalizeRoomCode, parseRoomRoute } from "./lib/roomCode.js";
 export default function App() {
-  const [view, setView] = useState("landing");
+  const initialRoute = parseRoomRoute(window.location.pathname);
+  const [view, setView] = useState(() => initialRoute ? (initialRoute.type === "join" || !localStorage.getItem("codesync-token") ? "invite" : "room") : "landing");
+  const [roomCode, setRoomCode] = useState(() => initialRoute?.code || "");
+  const [rooms, setRooms] = useState([]);
+  const [recentRooms, setRecentRooms] = useState([]);
+  const [roomsLoading, setRoomsLoading] = useState(false);
+  const [roomsError, setRoomsError] = useState("");
   const { authUser, setAuthUser, authLoading, handleLogout: clearAuthState } = useAuth({
-    onSessionRestored: () => setView("dashboard"),
+    onSessionRestored: () => setView(initialRoute?.type === "room" ? "room" : initialRoute?.type === "join" ? "invite" : "dashboard"),
   });
   const { projects, setProjects, currentProjectId, setCurrentProjectId } = useProjects(starterFiles);
   const currentProject = projects.find((project) => project.id === currentProjectId) || projects[0];
@@ -26,7 +36,53 @@ export default function App() {
 
   const handleLogout = () => {
     clearAuthState();
+    window.history.replaceState({}, "", "/");
+    setRoomCode("");
     setView("landing");
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      const route = parseRoomRoute(window.location.pathname);
+      if (!route) { setView(localStorage.getItem("codesync-token") ? "dashboard" : "landing"); return; }
+      setRoomCode(route.code);
+      setView(route.type === "join" || !localStorage.getItem("codesync-token") ? "invite" : "room");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const refreshRooms = async () => {
+    if (!localStorage.getItem("codesync-token")) { setRooms([]); setRecentRooms([]); return; }
+    setRoomsLoading(true); setRoomsError("");
+    try { const result = await roomsApi.list(); setRooms(result.rooms || []); setRecentRooms(result.recentRooms || []); }
+    catch (error) { setRoomsError(error.message); }
+    finally { setRoomsLoading(false); }
+  };
+
+  useEffect(() => { if (view === "dashboard") refreshRooms(); }, [view]);
+
+  const enterRoom = (code) => {
+    const safeCode = normalizeRoomCode(code);
+    setRoomCode(safeCode);
+    window.history.pushState({}, "", `/room/${safeCode}`);
+    setView("room");
+  };
+
+  const createCodeRoom = async (name, project) => {
+    const result = await roomsApi.create(name, project);
+    enterRoom(result.room.code);
+  };
+
+  const joinCodeRoom = async (code) => {
+    const result = await roomsApi.join(normalizeRoomCode(code));
+    enterRoom(result.room.code);
+  };
+
+  const exitRoom = () => {
+    window.history.replaceState({}, "", "/");
+    setRoomCode("");
+    setView("dashboard");
   };
 
 
@@ -187,10 +243,34 @@ export default function App() {
           setAuthUser(user);
         }
 
-        setView("dashboard");
+        setView(roomCode ? "invite" : "dashboard");
       }}
     />
   );
+
+  if (view === "invite") {
+    return <RoomInvitationPage
+      code={roomCode}
+      authenticated={Boolean(localStorage.getItem("codesync-token"))}
+      onLogin={() => setView("login")}
+      onJoin={joinCodeRoom}
+    />;
+  }
+
+  if (view === "room") {
+    return <CodeRoomWorkspace
+      key={roomCode}
+      code={roomCode}
+      authUser={authUser}
+      onExit={exitRoom}
+      onEnded={() => { exitRoom(); refreshRooms(); }}
+      onLocalFilesChange={(projectId, nextFiles) => {
+        setProjects((previous) => previous.map((project) => project.id === projectId
+          ? { ...project, files: nextFiles, updatedAt: new Date().toISOString() }
+          : project));
+      }}
+    />;
+  }
 
   if (view === "dashboard") {
     return (
@@ -203,6 +283,15 @@ export default function App() {
         openProject={openProject}
         dashboardSearch={dashboardSearch}
         setDashboardSearch={setDashboardSearch}
+        authUser={authUser}
+        rooms={rooms}
+        recentRooms={recentRooms}
+        roomsLoading={roomsLoading}
+        roomsError={roomsError}
+        refreshRooms={refreshRooms}
+        onCreateRoom={createCodeRoom}
+        onJoinRoom={joinCodeRoom}
+        onEndRoom={async (code) => { await roomsApi.end(code); setRooms((previous) => previous.filter((room) => room.code !== code)); }}
       />
     );
   }
