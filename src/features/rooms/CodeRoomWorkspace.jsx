@@ -30,9 +30,11 @@ export default function CodeRoomWorkspace({ code, authUser, onExit, onEnded, onL
   const [files, setFiles] = useState({});
   const [documents, setDocuments] = useState(null);
   const [participants, setParticipants] = useState([]);
+  const [rtcPrimary, setRtcPrimary] = useState(false);
+  const [rtcConfig, setRtcConfig] = useState({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }], iceCandidatePoolSize: 4 });
   const [activeFile, setActiveFile] = useState("index.html");
   const [preview, setPreview] = useState("");
-  const [showPreview, setShowPreview] = useState(true);
+  const [showPreview, setShowPreview] = useState(false);
   const [showConsole, setShowConsole] = useState(false);
   const [error, setError] = useState("");
   const [connecting, setConnecting] = useState(true);
@@ -57,7 +59,7 @@ export default function CodeRoomWorkspace({ code, authUser, onExit, onEnded, onL
     const socket = io(roomsApi.socketOrigin, { auth: { token: localStorage.getItem("codesync-token") }, transports: ["websocket", "polling"] });
     socketRef.current = socket;
     socket.on("connect", () => socket.emit("join-room", { code }));
-    socket.on("room-joined", ({ docs, participants: activeParticipants }) => {
+    socket.on("room-joined", ({ docs, participants: activeParticipants, rtcPrimary: isRtcPrimary, rtcIceServers }) => {
       documentsRef.current?.forEach((doc) => doc.destroy());
       const next = new Map();
       const currentFiles = {};
@@ -76,6 +78,8 @@ export default function CodeRoomWorkspace({ code, authUser, onExit, onEnded, onL
       setDocuments(next);
       setFiles((previous) => ({ ...previous, ...currentFiles }));
       setParticipants(activeParticipants);
+      setRtcPrimary(Boolean(isRtcPrimary));
+      if (Array.isArray(rtcIceServers) && rtcIceServers.length) setRtcConfig({ iceServers: rtcIceServers, iceCandidatePoolSize: 4 });
       setError("");
     });
     socket.on("doc-update", ({ fileName, update }) => {
@@ -133,5 +137,5 @@ export default function CodeRoomWorkspace({ code, authUser, onExit, onEnded, onL
   if (error && !room) return <div className="cs-room-error-screen"><Code2 size={24} /><h2>Room unavailable</h2><p>{error}</p><button className="cs-secondary-button" onClick={onExit}>Back to workspace</button></div>;
   if (!room) return null;
   if (!documents) return <div className="cs-room-error-screen"><LoaderCircle className="cs-loading-spin" size={22} /><h2>{error ? "Room connection interrupted" : "Connecting to room…"}</h2>{error && <p>{error}</p>}<button className="cs-secondary-button" onClick={leaveRoom}>Back to workspace</button></div>;
-  return <><EditorWorkspace setView={(view) => { if (view === "dashboard") leaveRoom(); }} projectName={room.projectName} setProjectName={() => {}} savedMessage="Live room" saveLocally={saveLocally} buildPreview={runPreview} files={files} activeFile={activeFile} setActiveFile={setActiveFile} addFile={addFile} language={files[activeFile]?.language || "plaintext"} downloadProject={downloadProject} updateCurrentFile={updateCurrentFile} showPreview={showPreview} setShowPreview={setShowPreview} preview={preview} showConsole={showConsole} setShowConsole={setShowConsole} consoleMessage="Room preview updated." roomDocuments={documents} roomInfo={roomInfo} onRoomExit={leaveRoom} onEndRoom={endRoom} onCopyInvite={copyInvite} />{error && <div className="cs-room-toast" role="status">{error}<button onClick={() => setError("")}>Dismiss</button></div>}</>;
+  return <><EditorWorkspace setView={(view) => { if (view === "dashboard") leaveRoom(); }} projectName={room.projectName} setProjectName={() => {}} savedMessage="Live room" saveLocally={saveLocally} buildPreview={runPreview} files={files} activeFile={activeFile} setActiveFile={setActiveFile} addFile={addFile} language={files[activeFile]?.language || "plaintext"} downloadProject={downloadProject} updateCurrentFile={updateCurrentFile} showPreview={showPreview} setShowPreview={setShowPreview} preview={preview} showConsole={showConsole} setShowConsole={setShowConsole} consoleMessage="Room preview updated." roomDocuments={documents} roomInfo={roomInfo} onRoomExit={leaveRoom} onEndRoom={endRoom} onCopyInvite={copyInvite} roomSocket={socketRef.current} currentUserId={authUser?.id} rtcPrimary={rtcPrimary} rtcConfig={rtcConfig} />{error && <div className="cs-room-toast" role="status">{error}<button onClick={() => setError("")}>Dismiss</button></div>}</>;
 }

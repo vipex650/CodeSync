@@ -27,7 +27,7 @@ export default function App() {
   const [files, setFiles] = useState(() => currentProject?.files || starterFiles);
   const [activeFile, setActiveFile] = useState("index.html");
   const [preview, setPreview] = useState("");
-  const [showPreview, setShowPreview] = useState(true);
+  const [showPreview, setShowPreview] = useState(false);
   const [showConsole, setShowConsole] = useState(false);
   const [consoleMessage, setConsoleMessage] = useState("Ready. Your project output will appear here.");
   const [projectName, setProjectName] = useState(() => currentProject?.name || "My First Project");

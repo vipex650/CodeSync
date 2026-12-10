@@ -4,7 +4,26 @@ const cors = require("cors");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const { Server } = require("socket.io");
-require("dotenv").config();
+const path = require("path");
+require("dotenv").config({ path: path.join(__dirname, ".env") });
+
+const requiredEnvironmentVariables = [
+  "DB_HOST",
+  "DB_PORT",
+  "DB_NAME",
+  "DB_USER",
+  "DB_PASSWORD",
+  "JWT_SECRET",
+];
+const missingEnvironmentVariables = requiredEnvironmentVariables.filter(
+  (name) => typeof process.env[name] !== "string" || !process.env[name].trim()
+);
+if (missingEnvironmentVariables.length) {
+  console.error(
+    `Missing required backend environment variables: ${missingEnvironmentVariables.join(", ")}. Configure backend/.env using backend/.env.example.`
+  );
+  process.exit(1);
+}
 
 const pool = require("./db");
 const authMiddleware = require("./middleware/authMiddleware");

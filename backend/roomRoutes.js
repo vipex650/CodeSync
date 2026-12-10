@@ -9,6 +9,42 @@ const FILE_PATTERN = /^[\w.-]+\.(html|htm|css|js)$/i;
 const LANGUAGE_BY_EXTENSION = { html: "html", htm: "html", css: "css", js: "javascript" };
 const docsByRoom = new Map();
 const persistQueues = new Map();
+const RTC_WINDOW_MS = 10_000;
+const RTC_MAX_EVENTS_PER_WINDOW = 80;
+
+function validRtcSignal(signal) {
+  if (!signal || typeof signal !== "object" || Array.isArray(signal)) return false;
+  if (signal.description) {
+    const { type, sdp } = signal.description;
+    return ["offer", "answer"].includes(type) && typeof sdp === "string" && sdp.length <= 200_000 && Object.keys(signal).length === 1;
+  }
+  if (signal.candidate) {
+    const candidate = signal.candidate;
+    return typeof candidate === "object" && typeof candidate.candidate === "string" && candidate.candidate.length <= 2_000 && Object.keys(signal).length === 1;
+  }
+  return false;
+}
+
+function rtcIceServers() {
+  const servers = [{ urls: "stun:stun.l.google.com:19302" }];
+  const urls = (process.env.RTC_TURN_URLS || "").split(",").map((url) => url.trim()).filter(Boolean);
+  if (urls.length) {
+    const turn = { urls };
+    if (process.env.RTC_TURN_USERNAME) turn.username = process.env.RTC_TURN_USERNAME;
+    if (process.env.RTC_TURN_CREDENTIAL) turn.credential = process.env.RTC_TURN_CREDENTIAL;
+    servers.push(turn);
+  }
+  return servers;
+}
+
+function allowSocketRate(socket, name, limit, windowMs) {
+  const now = Date.now();
+  const rate = socket.data[name] || { start: now, count: 0 };
+  if (now - rate.start >= windowMs) { rate.start = now; rate.count = 0; }
+  if (++rate.count > limit) return false;
+  socket.data[name] = rate;
+  return true;
+}
 
 function destroyRoomDocs(roomId) {
   const docs = docsByRoom.get(roomId);
@@ -93,6 +129,12 @@ function createRoomRoutes({ app, pool, io }) {
       [roomId, userId]
     );
     return result.rowCount > 0;
+  }
+
+  async function updateRtcPrimary(roomId, userId) {
+    const clients = (await io.in(`room:${roomId}`).fetchSockets()).filter((client) => String(client.data.userId) === String(userId)).sort((a, b) => a.id.localeCompare(b.id));
+    const primary = clients.find((client) => client.data.rtcPrimary) || clients[0];
+    clients.forEach((client) => { const active = client.id === primary?.id; client.data.rtcPrimary = active; client.emit("rtc-primary", { active }); });
   }
 
   function onlineParticipants(roomId) {
@@ -289,6 +331,7 @@ function createRoomRoutes({ app, pool, io }) {
         if (!room || !await isMember(room.id, socket.data.userId)) return socket.emit("room-error", { message: "Room access is not active. Join again from the invitation." });
         socket.data.roomId = room.id;
         socket.join(`room:${room.id}`);
+        await updateRtcPrimary(room.id, socket.data.userId);
         const dbDocs = await pool.query("SELECT file_name, language, yjs_state FROM code_room_documents WHERE room_id=$1", [room.id]);
         let roomDocs = docsByRoom.get(room.id);
         if (!roomDocs) docsByRoom.set(room.id, roomDocs = new Map());
@@ -302,7 +345,7 @@ function createRoomRoutes({ app, pool, io }) {
         const docs = [...roomDocs.entries()].map(([fileName, doc]) => ({ fileName, state: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64") }));
         const participants = await pool.query("SELECT p.user_id AS id,u.name FROM code_room_participants p JOIN users u ON u.id=p.user_id WHERE p.room_id=$1 AND p.left_at IS NULL", [room.id]);
         const onlineIds = onlineParticipants(room.id);
-        socket.emit("room-joined", { room: publicRoom(room), docs, participants: participants.rows.map((participant) => ({ ...participant, online: onlineIds.has(participant.id) })) });
+        socket.emit("room-joined", { room: publicRoom(room), docs, rtcPrimary: Boolean(socket.data.rtcPrimary), rtcIceServers: rtcIceServers(), participants: participants.rows.map((participant) => ({ ...participant, online: onlineIds.has(participant.id) })) });
         io.to(`room:${room.id}`).emit("presence", { participants: participants.rows.map((participant) => ({ ...participant, online: onlineIds.has(participant.id) })), changed: socket.data.userId });
       } catch (error) { console.error("Socket room join error:", error.message); socket.emit("room-error", { message: "Could not connect to the room." }); }
     });
@@ -323,11 +366,47 @@ function createRoomRoutes({ app, pool, io }) {
       } catch (error) { console.error("Room document update error:", error.message); }
     });
 
+    socket.on("rtc-signal", async ({ targetUserId, signal } = {}) => {
+      const roomId = socket.data.roomId;
+      if (!roomId || !socket.data.rtcPrimary || targetUserId == null || !validRtcSignal(signal)) return;
+      if (!allowSocketRate(socket, "rtcRate", RTC_MAX_EVENTS_PER_WINDOW, RTC_WINDOW_MS)) return;
+      try {
+        if (String(targetUserId) === String(socket.data.userId) || !await isMember(roomId, socket.data.userId) || !await isMember(roomId, targetUserId)) return;
+        if (Buffer.byteLength(JSON.stringify(signal), "utf8") > 220_000) return;
+        const recipients = await io.in(`room:${roomId}`).fetchSockets();
+        const recipient = recipients.filter((client) => String(client.data.userId) === String(targetUserId)).sort((a, b) => a.id.localeCompare(b.id))[0];
+        recipient?.emit("rtc-signal", { fromUserId: socket.data.userId, signal });
+      } catch (error) { console.error("Room video signal error:", error.message); }
+    });
+
+    socket.on("rtc-leave", async ({ targetUserId } = {}) => {
+      const roomId = socket.data.roomId;
+      if (!roomId || !socket.data.rtcPrimary || targetUserId == null || String(targetUserId) === String(socket.data.userId) || !allowSocketRate(socket, "rtcRate", RTC_MAX_EVENTS_PER_WINDOW, RTC_WINDOW_MS)) return;
+      try {
+        if (!await isMember(roomId, socket.data.userId) || !await isMember(roomId, targetUserId)) return;
+        const recipients = await io.in(`room:${roomId}`).fetchSockets();
+        recipients.filter((client) => String(client.data.userId) === String(targetUserId)).forEach((client) => client.emit("rtc-leave", { fromUserId: socket.data.userId }));
+      } catch (error) { console.error("Room video leave error:", error.message); }
+    });
+
+    socket.on("room-chat", async ({ text } = {}) => {
+      const roomId = socket.data.roomId;
+      if (!roomId || typeof text !== "string" || !text.trim() || text.length > 1000 || !allowSocketRate(socket, "chatRate", 30, 10_000)) return;
+      try {
+        if (!await isMember(roomId, socket.data.userId)) return;
+        const users = await pool.query("SELECT name FROM users WHERE id=$1", [socket.data.userId]);
+        io.to(`room:${roomId}`).emit("room-chat", { id: `${socket.id}-${Date.now()}`, userId: socket.data.userId, name: users.rows[0]?.name || "Room member", text: text.trim(), createdAt: new Date().toISOString() });
+      } catch (error) { console.error("Room chat error:", error.message); }
+    });
+
     socket.on("leave-room", () => socket.disconnect(true));
     socket.on("disconnect", async () => {
       const roomId = socket.data.roomId;
       if (!roomId) return;
       try {
+        const remaining = await io.in(`room:${roomId}`).fetchSockets();
+        if (!remaining.some((client) => String(client.data.userId) === String(socket.data.userId))) socket.to(`room:${roomId}`).emit("rtc-peer-left", { userId: socket.data.userId });
+        else await updateRtcPrimary(roomId, socket.data.userId);
         const participants = await pool.query("SELECT p.user_id AS id,u.name FROM code_room_participants p JOIN users u ON u.id=p.user_id JOIN code_rooms r ON r.id=p.room_id WHERE p.room_id=$1 AND p.left_at IS NULL AND r.status='active'", [roomId]);
         const onlineIds = onlineParticipants(roomId);
         io.to(`room:${roomId}`).emit("presence", { participants: participants.rows.map((participant) => ({ ...participant, online: onlineIds.has(participant.id) })), changed: socket.data.userId });

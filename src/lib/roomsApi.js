@@ -2,8 +2,11 @@ import { normalizeRoomCode } from "./roomCode.js";
 
 const API_ORIGIN = "http://localhost:5000";
 
-async function request(path, options = {}) {
-  const token = localStorage.getItem("codesync-token");
+async function request(path, options = {}, { authenticated = true } = {}) {
+  const token = localStorage.getItem("codesync-token")?.trim();
+  if (authenticated && !token) {
+    throw new Error("Log in with an account to create, join, or manage Code Rooms. Guest/demo sessions cannot access rooms.");
+  }
   const response = await fetch(`${API_ORIGIN}${path}`, {
     ...options,
     headers: {
@@ -19,7 +22,7 @@ async function request(path, options = {}) {
 
 export const roomsApi = {
   list: () => request("/api/rooms"),
-  invitation: (code) => request(`/api/rooms/invitation/${encodeURIComponent(normalizeRoomCode(code))}`),
+  invitation: (code) => request(`/api/rooms/invitation/${encodeURIComponent(normalizeRoomCode(code))}`, {}, { authenticated: false }),
   details: (code) => request(`/api/rooms/${encodeURIComponent(normalizeRoomCode(code))}`),
   create: (name, project) => request("/api/rooms", { method: "POST", body: JSON.stringify({ name, projectId: project.id, projectName: project.name, files: project.files }) }),
   join: (code) => request(`/api/rooms/${encodeURIComponent(normalizeRoomCode(code))}/join`, { method: "POST", body: "{}" }),

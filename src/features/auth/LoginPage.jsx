@@ -96,6 +96,9 @@ export default function LoginPage({ onBack, onSuccess }) {
 };
 
   const handleDemo = () => {
+    // Demo workspaces are local only and must not inherit an old account session.
+    localStorage.removeItem("codesync-token");
+    localStorage.removeItem("codesync-user");
     try {
       localStorage.setItem(
       "codesync-demo-session",
