@@ -5,7 +5,7 @@ const LEGACY_NAME_KEY = "codesync-starter-project-name";
 export function loadProjects(starterFiles) {
   try {
     const stored = JSON.parse(localStorage.getItem(PROJECTS_KEY));
-    if (Array.isArray(stored) && stored.length) return stored;
+    if (Array.isArray(stored)) return stored;
 
     const oldFiles = JSON.parse(localStorage.getItem(LEGACY_FILES_KEY)) || starterFiles;
     const oldName = localStorage.getItem(LEGACY_NAME_KEY) || "My First Project";

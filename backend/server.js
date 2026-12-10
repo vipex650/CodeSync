@@ -27,6 +27,7 @@ if (missingEnvironmentVariables.length) {
 
 const pool = require("./db");
 const authMiddleware = require("./middleware/authMiddleware");
+const { USERNAME_PATTERN, normalizeUsername, usernameSearchPattern } = require("./usernames");
 
 const app = express();
 
@@ -64,14 +65,16 @@ app.get("/api/db-test", async (req, res) => {
 // Signup
 app.post("/api/auth/signup", async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const { name, username: submittedUsername, email, password } = req.body;
+    const username = normalizeUsername(submittedUsername);
 
     // Check empty fields
-    if (!name || !email || !password) {
+    if (!name || !email || !password || !username) {
       return res.status(400).json({
-        message: "Name, email and password are required",
+        message: "Name, username, email and password are required",
       });
     }
+    if (!USERNAME_PATTERN.test(username)) return res.status(400).json({ message: "Username must be 3–24 characters, start with a letter, and contain only letters, numbers, and underscores." });
 
     // Check whether email already exists
     const existingUser = await pool.query(
@@ -90,10 +93,10 @@ app.post("/api/auth/signup", async (req, res) => {
 
     // Save user
     const result = await pool.query(
-      `INSERT INTO users (name, email, password_hash)
-       VALUES ($1, $2, $3)
-       RETURNING id, name, email, created_at`,
-      [name.trim(), email.toLowerCase().trim(), passwordHash]
+      `INSERT INTO users (name, username, email, password_hash)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, name, username, email, created_at`,
+      [name.trim(), username, email.toLowerCase().trim(), passwordHash]
     );
 
     res.status(201).json({
@@ -101,6 +104,7 @@ app.post("/api/auth/signup", async (req, res) => {
       user: result.rows[0],
     });
   } catch (error) {
+    if (error.code === "23505" && String(error.constraint || "").includes("username")) return res.status(409).json({ message: "That username is already taken." });
     console.error("Signup error:", error);
 
     res.status(500).json({
@@ -165,6 +169,7 @@ app.post("/api/auth/login", async (req, res) => {
       user: {
         id: user.id,
         name: user.name,
+        username: user.username,
         email: user.email,
       },
     });
@@ -182,7 +187,7 @@ app.post("/api/auth/login", async (req, res) => {
 app.get("/api/auth/me", authMiddleware, async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT id, name, email, created_at
+      `SELECT id, name, username, email, created_at
        FROM users
        WHERE id = $1`,
       [req.user.userId]
@@ -206,11 +211,41 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
   }
 });
 
+app.get("/api/users/search", authMiddleware, async (req, res) => {
+  const pattern = usernameSearchPattern(req.query.username);
+  if (!pattern) return res.json({ users: [] });
+  try {
+    const result = await pool.query(`SELECT id,username,name FROM users
+      WHERE id<>$1 AND lower(username) LIKE $2 ORDER BY username LIMIT 10`,
+    [req.user.userId, pattern]);
+    res.json({ users: result.rows });
+  } catch (error) {
+    console.error("Search users error:", error.message);
+    res.status(500).json({ message: "Could not search CodeSync users." });
+  }
+});
+
+app.patch("/api/auth/username", authMiddleware, async (req, res) => {
+  const username = normalizeUsername(req.body?.username);
+  if (!USERNAME_PATTERN.test(username)) return res.status(400).json({ message: "Username must be 3–24 characters, start with a letter, and contain only letters, numbers, and underscores." });
+  try {
+    const result = await pool.query(`UPDATE users SET username=$1 WHERE id=$2 RETURNING id,name,username,email,created_at`, [username, req.user.userId]);
+    if (!result.rowCount) return res.status(404).json({ message: "User not found." });
+    res.json({ user: result.rows[0] });
+  } catch (error) {
+    if (error.code === "23505") return res.status(409).json({ message: "That username is already taken." });
+    console.error("Update username error:", error.message);
+    res.status(500).json({ message: "Could not update your username." });
+  }
+});
+
 require("./roomRoutes")({ app, pool, io });
+require("./invitations").createInvitationRoutes({ app, pool });
+require("./sharedProjectRoutes").createSharedProjectRoutes({ app, pool, io });
 
 const PORT = process.env.PORT || 5000;
 
-app.locals.initializeRooms().then(() => {
+app.locals.initializeRooms().then(() => app.locals.initializeInvitations()).then(() => app.locals.initializeSharedProjects()).then(() => {
   httpServer.listen(PORT, () => {
     console.log(`CodeSync server running on http://localhost:${PORT}`);
   });

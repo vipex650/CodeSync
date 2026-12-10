@@ -3,6 +3,7 @@ import { Code2, Check, ArrowRight, Mail, LockKeyhole, Eye, EyeOff, UserRound } f
 export default function LoginPage({ onBack, onSuccess }) {
   const [mode, setMode] = useState("login");
   const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -15,13 +16,18 @@ export default function LoginPage({ onBack, onSuccess }) {
   if (
     !email.trim() ||
     !password ||
-    (mode === "signup" && !name.trim())
+    (mode === "signup" && (!name.trim() || !username.trim()))
   ) {
     setError(
       mode === "signup"
         ? "Complete all fields to continue."
         : "Enter your email and password to continue."
     );
+    return;
+  }
+
+  if (mode === "signup" && !/^[a-z][a-z0-9_]{2,23}$/i.test(username.trim())) {
+    setError("Username must be 3–24 characters, start with a letter, and contain only letters, numbers, and underscores.");
     return;
   }
 
@@ -37,6 +43,7 @@ export default function LoginPage({ onBack, onSuccess }) {
           },
           body: JSON.stringify({
             name: name.trim(),
+            username: username.trim().toLowerCase(),
             email: email.trim(),
             password,
           }),
@@ -151,6 +158,7 @@ export default function LoginPage({ onBack, onSuccess }) {
           <div className="auth-tabs"><button className={mode === "login" ? "selected" : ""} onClick={() => { setMode("login"); setError(""); }}>Log in</button><button className={mode === "signup" ? "selected" : ""} onClick={() => { setMode("signup"); setError(""); }}>Sign up</button></div>
           <form className="auth-form" onSubmit={handleSubmit}>
             {mode === "signup" && <label>Your name<div className="auth-input-wrap"><UserRound size={17}/><input autoComplete="name" value={name} onChange={e => setName(e.target.value)} placeholder="Your name"/></div></label>}
+            {mode === "signup" && <label>CodeSync username<div className="auth-input-wrap"><UserRound size={17}/><input autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} placeholder="your_username" maxLength={24}/></div></label>}
             <label>Email address<div className="auth-input-wrap"><Mail size={17}/><input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" required/></div></label>
             <label>Password<div className="auth-input-wrap"><LockKeyhole size={17}/><input type={showPassword ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter your password" required/><button className="auth-eye" type="button" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={16}/> : <Eye size={16}/>}</button></div></label>
             {error && <p className="auth-error" role="alert">{error}</p>}

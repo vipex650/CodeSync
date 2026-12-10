@@ -5,7 +5,9 @@ import EditorWorkspace from "./features/editor/EditorWorkspace.jsx";
 import LandingPage from "./features/landing/LandingPage.jsx";
 import LoginPage from "./features/auth/LoginPage.jsx";
 import RoomInvitationPage from "./features/rooms/RoomInvitationPage.jsx";
+import InvitationLinkPage from "./features/invitations/InvitationLinkPage.jsx";
 import CodeRoomWorkspace from "./features/rooms/CodeRoomWorkspace.jsx";
+import SharedProjectWorkspace from "./features/shared/SharedProjectWorkspace.jsx";
 import { starterFiles } from "./data/starterFiles.js";
 import { useAuth } from "./hooks/useAuth.js";
 import { useProjects } from "./hooks/useProjects.js";
@@ -13,14 +15,17 @@ import { roomsApi } from "./lib/roomsApi.js";
 import { normalizeRoomCode, parseRoomRoute } from "./lib/roomCode.js";
 export default function App() {
   const initialRoute = parseRoomRoute(window.location.pathname);
-  const [view, setView] = useState(() => initialRoute ? (initialRoute.type === "join" || !localStorage.getItem("codesync-token") ? "invite" : "room") : "landing");
+  const initialSharedProjectId = window.location.pathname.match(/^\/shared-project\/([^/]+)$/)?.[1] || "";
+  const invitationToken = window.location.pathname.match(/^\/invitation\/([^/]+)$/)?.[1] || "";
+  const [view, setView] = useState(() => initialSharedProjectId ? (localStorage.getItem("codesync-token") ? "shared-editor" : "login") : invitationToken ? (localStorage.getItem("codesync-token") ? "invitation-link" : "login") : initialRoute ? (initialRoute.type === "join" || !localStorage.getItem("codesync-token") ? "invite" : "room") : localStorage.getItem("codesync-demo-session") ? "dashboard" : "landing");
+  const [sharedProjectId, setSharedProjectId] = useState(initialSharedProjectId);
   const [roomCode, setRoomCode] = useState(() => initialRoute?.code || "");
   const [rooms, setRooms] = useState([]);
   const [recentRooms, setRecentRooms] = useState([]);
   const [roomsLoading, setRoomsLoading] = useState(false);
   const [roomsError, setRoomsError] = useState("");
   const { authUser, setAuthUser, authLoading, handleLogout: clearAuthState } = useAuth({
-    onSessionRestored: () => setView(initialRoute?.type === "room" ? "room" : initialRoute?.type === "join" ? "invite" : "dashboard"),
+    onSessionRestored: () => setView(initialSharedProjectId ? "shared-editor" : invitationToken ? "invitation-link" : initialRoute?.type === "room" ? "room" : initialRoute?.type === "join" ? "invite" : "dashboard"),
   });
   const { projects, setProjects, currentProjectId, setCurrentProjectId } = useProjects(starterFiles);
   const currentProject = projects.find((project) => project.id === currentProjectId) || projects[0];
@@ -38,13 +43,17 @@ export default function App() {
     clearAuthState();
     window.history.replaceState({}, "", "/");
     setRoomCode("");
-    setView("landing");
+    setView("login");
   };
 
   useEffect(() => {
     const onPopState = () => {
       const route = parseRoomRoute(window.location.pathname);
-      if (!route) { setView(localStorage.getItem("codesync-token") ? "dashboard" : "landing"); return; }
+      const sharedProject = window.location.pathname.match(/^\/shared-project\/([^/]+)$/);
+      if (sharedProject) { setSharedProjectId(sharedProject[1]); setView(localStorage.getItem("codesync-token") ? "shared-editor" : "login"); return; }
+      const invitation = window.location.pathname.match(/^\/invitation\/([^/]+)$/);
+      if (invitation) { setView(localStorage.getItem("codesync-token") ? "invitation-link" : "login"); return; }
+      if (!route) { setView(localStorage.getItem("codesync-token") || localStorage.getItem("codesync-demo-session") ? "dashboard" : "landing"); return; }
       setRoomCode(route.code);
       setView(route.type === "join" || !localStorage.getItem("codesync-token") ? "invite" : "room");
     };
@@ -82,6 +91,16 @@ export default function App() {
   const exitRoom = () => {
     window.history.replaceState({}, "", "/");
     setRoomCode("");
+    setView("dashboard");
+  };
+
+  const openSharedProject = (id) => {
+    setSharedProjectId(id);
+    window.history.pushState({}, "", `/shared-project/${encodeURIComponent(id)}`);
+    setView("shared-editor");
+  };
+  const exitSharedProject = () => {
+    window.history.replaceState({}, "", "/#workspace/shared");
     setView("dashboard");
   };
 
@@ -131,14 +150,8 @@ export default function App() {
   const deleteProject = (project) => {
     if (!window.confirm(`Delete “${project.name}”? This cannot be undone.`)) return;
     const remaining = projects.filter((item) => item.id !== project.id);
-    if (!remaining.length) {
-      const replacement = { id: "project-" + Date.now(), name: "My First Project", files: JSON.parse(JSON.stringify(starterFiles)), updatedAt: new Date().toISOString() };
-      setProjects([replacement]);
-      setCurrentProjectId(replacement.id);
-    } else {
-      setProjects(remaining);
-      if (currentProjectId === project.id) setCurrentProjectId(remaining[0].id);
-    }
+    setProjects(remaining);
+    if (currentProjectId === project.id) setCurrentProjectId(remaining[0]?.id || null);
   };
 
   const language = files[activeFile]?.language || "plaintext";
@@ -243,7 +256,7 @@ export default function App() {
           setAuthUser(user);
         }
 
-        setView(roomCode ? "invite" : "dashboard");
+        setView(initialSharedProjectId ? "shared-editor" : invitationToken ? "invitation-link" : roomCode ? "invite" : "dashboard");
       }}
     />
   );
@@ -256,6 +269,8 @@ export default function App() {
       onJoin={joinCodeRoom}
     />;
   }
+
+  if (view === "invitation-link") return <InvitationLinkPage token={invitationToken} authenticated={Boolean(localStorage.getItem("codesync-token"))} onLogin={() => setView("login")} onOpenInbox={() => { window.history.replaceState({}, "", "/#workspace/invitations"); setView("dashboard"); }} />;
 
   if (view === "room") {
     return <CodeRoomWorkspace
@@ -272,10 +287,13 @@ export default function App() {
     />;
   }
 
+  if (view === "shared-editor") return <SharedProjectWorkspace key={sharedProjectId} projectId={sharedProjectId} userId={authUser?.id} onExit={exitSharedProject} />;
+
   if (view === "dashboard") {
     return (
       <DashboardPage
         projects={projects}
+        setProjects={setProjects}
         setView={setView}
         handleLogout={handleLogout}
         createProject={createProject}
@@ -284,7 +302,10 @@ export default function App() {
         dashboardSearch={dashboardSearch}
         setDashboardSearch={setDashboardSearch}
         authUser={authUser}
+        setAuthUser={setAuthUser}
         rooms={rooms}
+        onOpenInvitations={() => { window.history.pushState({}, "", `${window.location.pathname}#workspace/invitations`); setView("dashboard"); }}
+        onOpenSharedProject={openSharedProject}
         recentRooms={recentRooms}
         roomsLoading={roomsLoading}
         roomsError={roomsError}
@@ -292,6 +313,7 @@ export default function App() {
         onCreateRoom={createCodeRoom}
         onJoinRoom={joinCodeRoom}
         onEndRoom={async (code) => { await roomsApi.end(code); setRooms((previous) => previous.filter((room) => room.code !== code)); }}
+        onLeaveRoom={async (code) => { await roomsApi.leave(code); setRooms((previous) => previous.filter((room) => room.code !== code)); }}
       />
     );
   }
